@@ -42,6 +42,34 @@ document.addEventListener('DOMContentLoaded', () => {
     let draggedItemData = null;
     let draggedItemNode = null;
 
+    // --- Performance Utilities ---
+    // Debounce: delays fn execution until `delay` ms after last call
+    function debounce(fn, delay = 200) {
+        let timer = null;
+        return function (...args) {
+            clearTimeout(timer);
+            timer = setTimeout(() => fn.apply(this, args), delay);
+        };
+    }
+
+    // Favicon cache: memoize favicon URLs per origin
+    const faviconCache = new Map();
+
+    // Render queue: batch re-renders via requestAnimationFrame
+    let renderQueued = false;
+    function requestRender(light = true) {
+        if (renderQueued) return;
+        renderQueued = true;
+        requestAnimationFrame(() => {
+            renderQueued = false;
+            if (light) {
+                renderItemsOnly();
+            } else {
+                render();
+            }
+        });
+    }
+
     // --- Chinese Holidays Data ---
     // Holiday data is now loaded from data.json dynamically
     // Format: { "year": [ { "start": {month, day}, "end": {month, day}, "name": "节日名", "workDays": [{month, day}, ...] }, ... ] }
@@ -83,10 +111,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Core Rendering ---
+    // Full render: re-renders everything including group filters and select options
     function render() {
         renderItems();
         renderGroupFilters();
         populateGroupSelect();
+    }
+
+    // Light render: only re-renders items (for search/filter/drag), skips filters & selects
+    function renderItemsOnly() {
+        renderItems();
+        // No need to update groupFilters or groupSelect — they haven't changed
     }
 
     function renderItems() {
@@ -126,7 +161,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const itemsBySubgroup = d3.group(data, d => {
             if (d.group === 'mini-program' && !d.subgroup) {
-                return '未分类'; // Assign a default subgroup name
+                return '未分类';
             }
             return d.subgroup;
         });
@@ -136,86 +171,177 @@ document.addEventListener('DOMContentLoaded', () => {
             .on('drag', dragged)
             .on('end', dragended);
 
-        // Render items WITHOUT a subgroup
+        // Use DocumentFragment for batch DOM operations to reduce reflow
+        const fragment = document.createDocumentFragment();
+
+        // --- Render items WITHOUT a subgroup ---
         const noSubgroupItems = itemsBySubgroup.get(undefined) || [];
-        const itemSelection = gridDashboard.selectAll('.dashboard-item')
-            .data(noSubgroupItems, d => d.url)
-            .enter()
-            .append('a')
-            .attr('class', 'dashboard-item draggable-item')
-            .attr('href', d => isDragging ? null : d.url) // Disable link during drag
-            .attr('target', '_blank')
-            .on('click', (e, d) => {
-                if (isDragging) {
-                    e.preventDefault();
-                }
-            })
-            .call(drag);
-        
-        itemSelection.each(function(d) {
-            const itemEnter = d3.select(this);
-            itemEnter.append('img').each(function() {
-                const img = this;
+
+        noSubgroupItems.forEach(d => {
+            const itemEl = document.createElement('a');
+            itemEl.className = 'dashboard-item draggable-item';
+            if (!isDragging) itemEl.href = d.url;
+            itemEl.target = '_blank';
+
+            // Icon / favicon (with caching)
+            const img = document.createElement('img');
+            const cachedUrl = faviconCache.get(d.url);
+            if (cachedUrl) {
+                img.src = cachedUrl;
+            } else {
                 const defaultIcon = 'icon.png';
                 if (d.icon) {
                     img.src = d.icon;
-                    img.onerror = () => { img.src = defaultIcon; };
-                    return;
-                }
-                try {
-                    const origin = new URL(d.url).origin;
-                    const faviconUrls = [`${origin}/favicon.ico`, `${origin}/favicon.png`];
-                    let currentAttempt = 0;
-                    function tryNext() {
-                        if (currentAttempt < faviconUrls.length) {
-                            img.src = faviconUrls[currentAttempt];
-                            currentAttempt++;
+                    img.onerror = () => {
+                        if (img.src !== defaultIcon) img.src = defaultIcon;
+                    };
+                } else {
+                    try {
+                        const origin = new URL(d.url).origin;
+                        const cachedOrigin = faviconCache.get(origin);
+                        if (cachedOrigin) {
+                            img.src = cachedOrigin;
                         } else {
-                            img.src = defaultIcon;
+                            img.src = `${origin}/favicon.ico`;
+                            let fallbackTried = false;
+                            img.onerror = () => {
+                                if (!fallbackTried) {
+                                    fallbackTried = true;
+                                    img.src = `${origin}/favicon.png`;
+                                } else {
+                                    img.src = defaultIcon;
+                                }
+                            };
+                            faviconCache.set(origin, img.src);
                         }
+                    } catch (e) {
+                        img.src = defaultIcon;
                     }
-                    img.onerror = tryNext;
-                    tryNext();
-                } catch (e) {
-                    img.src = defaultIcon;
                 }
+            }
+            itemEl.appendChild(img);
+
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'item-name';
+            nameSpan.textContent = d.name;
+            itemEl.appendChild(nameSpan);
+
+            const tagsDiv = document.createElement('div');
+            tagsDiv.className = 'item-tags';
+            const tagSpan = document.createElement('span');
+            tagSpan.className = 'tag';
+            tagSpan.textContent = d.group;
+            tagsDiv.appendChild(tagSpan);
+            itemEl.appendChild(tagsDiv);
+
+            const actions = document.createElement('div');
+            actions.className = 'item-actions';
+            const editBtn = document.createElement('button');
+            editBtn.textContent = '✏️';
+            editBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openModal(d); };
+            const delBtn = document.createElement('button');
+            delBtn.textContent = '🗑️';
+            delBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); deleteItem(d); };
+            actions.appendChild(editBtn);
+            actions.appendChild(delBtn);
+            itemEl.appendChild(actions);
+
+            // Prevent link navigation during drag
+            itemEl.addEventListener('click', (e) => {
+                if (isDragging) e.preventDefault();
             });
-            itemEnter.append('span').attr('class', 'item-name').text(d.name);
-            itemEnter.append('div').attr('class', 'item-tags').append('span').attr('class', 'tag').text(d.group);
-            
-            const actions = itemEnter.append('div').attr('class', 'item-actions');
-            actions.append('button').text('✏️').on('click', (e, item) => { e.preventDefault(); e.stopPropagation(); openModal(d); });
-            actions.append('button').text('🗑️').on('click', (e, item) => { e.preventDefault(); e.stopPropagation(); deleteItem(d); });
+
+            // Set D3 datum and apply drag behavior
+            d3.select(itemEl).datum(d).call(drag);
+
+            fragment.appendChild(itemEl);
         });
 
-
-        // Render items WITH a subgroup
+        // --- Render items WITH a subgroup ---
         itemsBySubgroup.forEach((items, subgroup) => {
             if (!subgroup) return;
 
-            const container = gridDashboard.append('div').attr('class', 'subgroup-container');
-            container.append('h2').attr('class', 'subgroup-title').text(subgroup);
-            const itemsContainer = container.append('div').attr('class', 'subgroup-items');
+            const container = document.createElement('div');
+            container.className = 'subgroup-container';
 
+            const title = document.createElement('h2');
+            title.className = 'subgroup-title';
+            title.textContent = subgroup;
+            container.appendChild(title);
+
+            const itemsContainer = document.createElement('div');
+            itemsContainer.className = 'subgroup-items';
+
+            // QR code items with deferred generation
             items.forEach(d => {
-                const qrItem = itemsContainer.append('div')
-                    .attr('class', 'qr-code-item draggable-item')
-                    .datum(d)
-                    .call(drag);
-                
-                const canvasEl = qrItem.append('canvas').node();
-                
-                QRCode.toCanvas(canvasEl, d.url, { width: 128 }, function (error) {
-                  if (error) console.error('QRCode generation failed:', error)
-                });
+                const qrItem = document.createElement('div');
+                qrItem.className = 'qr-code-item draggable-item';
 
-                qrItem.append('span').attr('class', 'item-name').text(d.name);
+                const canvas = document.createElement('canvas');
+                canvas.width = 128;
+                canvas.height = 128;
+                canvas.style.width = '128px';
+                canvas.style.height = '128px';
+                // Draw a loading indicator placeholder
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#f0f0f0';
+                ctx.fillRect(0, 0, 128, 128);
+                ctx.fillStyle = '#999';
+                ctx.font = '12px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('Loading...', 64, 64);
+                
+                qrItem.appendChild(canvas);
 
-                const actions = qrItem.append('div').attr('class', 'item-actions');
-                actions.append('button').text('✏️').on('click', (e) => { e.preventDefault(); e.stopPropagation(); openModal(d); });
-                actions.append('button').text('🗑️').on('click', (e) => { e.preventDefault(); e.stopPropagation(); deleteItem(d); });
+                const nameSpan = document.createElement('span');
+                nameSpan.className = 'item-name';
+                nameSpan.textContent = d.name;
+                qrItem.appendChild(nameSpan);
+
+                const actions = document.createElement('div');
+                actions.className = 'item-actions';
+                const editBtn = document.createElement('button');
+                editBtn.textContent = '✏️';
+                editBtn.onclick = (e) => { e.stopPropagation(); openModal(d); };
+                const delBtn = document.createElement('button');
+                delBtn.textContent = '🗑️';
+                delBtn.onclick = (e) => { e.stopPropagation(); deleteItem(d); };
+                actions.appendChild(editBtn);
+                actions.appendChild(delBtn);
+                qrItem.appendChild(actions);
+
+                d3.select(qrItem).datum(d).call(drag);
+                itemsContainer.appendChild(qrItem);
+
+                // Defer QR code generation to avoid blocking the main thread
+                const generateQR = () => {
+                    QRCode.toCanvas(canvas, d.url, { width: 128 }, function (error) {
+                        if (error) {
+                            console.error('QRCode generation failed:', error);
+                            const ctx2 = canvas.getContext('2d');
+                            ctx2.fillStyle = '#f0f0f0';
+                            ctx2.fillRect(0, 0, 128, 128);
+                            ctx2.fillStyle = '#c00';
+                            ctx2.font = '12px sans-serif';
+                            ctx2.textAlign = 'center';
+                            ctx2.fillText('Error', 64, 64);
+                        }
+                    });
+                };
+                // Use requestIdleCallback if available, fallback to setTimeout
+                if (window.requestIdleCallback) {
+                    requestIdleCallback(generateQR, { timeout: 2000 });
+                } else {
+                    setTimeout(generateQR, 50);
+                }
             });
+
+            container.appendChild(itemsContainer);
+            fragment.appendChild(container);
         });
+
+        // Append fragment to dashboard in one batch operation
+        gridDashboard.node().appendChild(fragment);
 
         // Add the '+' button at the end
         if (activeGroupFilter !== 'RSS' && activeGroupFilter !== 'mini-program') {
@@ -392,7 +518,7 @@ document.addEventListener('DOMContentLoaded', () => {
         isDragging = false;
         draggedItemData = null;
         draggedItemNode = null;
-        render(); // Re-render to apply order and remove styles
+        requestRender(true); // Light re-render (items only)
     }
 
 
@@ -422,7 +548,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function handleAuthClick(d) {
         const isPopupOpen = authPopup && !authPopup.closed;
-        if (activeIframeId) { activeIframeId = null; render(); }
+        if (activeIframeId) { activeIframeId = null; renderItemsOnly(); }
         if (isPopupOpen) {
             authPopup.close();
         } else {
@@ -437,7 +563,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const allGroups = ['All', ...appData.groups];
         groupFiltersContainer.selectAll('.tag-filter').data(allGroups).join('button')
             .attr('class', 'tag-filter').classed('active', d => d === (activeGroupFilter || 'All'))
-            .text(d => d).on('click', (e, d) => { activeGroupFilter = (d === 'All') ? null : d; render(); });
+            .text(d => d).on('click', (e, d) => {
+                activeGroupFilter = (d === 'All') ? null : d;
+                // Update active class on all filter buttons
+                groupFiltersContainer.selectAll('.tag-filter')
+                    .classed('active', g => g === (activeGroupFilter || 'All'));
+                renderItemsOnly();
+            });
     }
 
     function populateGroupSelect() {
@@ -521,7 +653,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (confirm(`Are you sure you want to delete "${itemToDelete.name}"?`)) {
             appData.items = appData.items.filter(item => item !== itemToDelete);
             saveData(true);
-            render();
+            requestRender(false);
         }
     }
 
@@ -566,7 +698,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Event Listeners ---
-    searchBox.on('input', render);
+    searchBox.on('input', debounce(renderItemsOnly, 150));
     cancelBtn.on('click', () => modal.close());
     modalForm.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -585,7 +717,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const index = document.getElementById('edit-index').value;
         if (index > -1) { appData.items[index] = newItem; } else { appData.items.push(newItem); }
-        saveData(true); render(); modal.close();
+        saveData(true); requestRender(false); modal.close();
     });
 
     // --- New Sync Modal Logic ---
