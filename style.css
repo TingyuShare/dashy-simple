@@ -83,6 +83,7 @@ button:hover {
     gap: 1rem;
     padding: 1rem;
     position: relative; /* Add this for positioning context */
+    contain: layout style paint; /* Isolate layout for scroll performance */
 }
 
 .dashboard-item {
@@ -247,6 +248,7 @@ dialog::backdrop {
     width: 50px;
     height: 50px;
     border-radius: 12px;
+    will-change: transform; /* Hint GPU for smooth animations */
     transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.2s;
     display: flex;
     justify-content: center;
@@ -426,6 +428,17 @@ dialog::backdrop {
         padding: 0.5rem;
     }
 
+    /* Remove custom cursor on mobile (touch devices don't need it) */
+    * {
+        cursor: auto !important;
+    }
+
+    /* Remove expensive blur effects on mobile for smooth scrolling */
+    dialog::backdrop {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .controls {
         flex-direction: column;
         align-items: stretch;
@@ -542,6 +555,8 @@ dialog::backdrop {
         gap: 8px;
         padding: 8px;
         border-radius: 14px;
+        backdrop-filter: none; /* Remove expensive blur on mobile */
+        -webkit-backdrop-filter: none;
     }
 
     .dock-icon {

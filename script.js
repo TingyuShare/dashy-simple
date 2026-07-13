@@ -984,6 +984,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function setGlobalCursor() {
+        // Skip custom cursor on mobile/touch devices — cursor is invisible and wastes GPU
+        if (window.matchMedia('(pointer: coarse)').matches) return;
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M0 0L20 12L8 14L0 0Z" fill="red" stroke="black" stroke-width="1"/></svg>`;
         const encodedSvg = encodeURIComponent(svg);
         document.documentElement.style.setProperty('cursor', `url('data:image/svg+xml;utf8,${encodedSvg}') 0 0, auto`, 'important');
@@ -1218,7 +1220,11 @@ document.addEventListener('DOMContentLoaded', () => {
 function updateTime() {
   const timeElement = document.getElementById('current-time'); if (!timeElement) return;
   const now = new Date();
-  timeElement.textContent = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}` + ` ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  const timeStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}` + ` ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  // Only update DOM when the string changes to avoid forced layout on every frame
+  if (timeElement.textContent !== timeStr) {
+    timeElement.textContent = timeStr;
+  }
 }
 
 function fetchIpAddress() {
