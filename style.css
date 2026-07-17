@@ -100,6 +100,8 @@ button:hover {
     border: 1px solid var(--border-color);
     transition: transform 0.2s ease, box-shadow 0.2s ease;
     position: relative;
+    content-visibility: auto;
+    contain-intrinsic-size: 150px;
 }
 
 .dashboard-item:hover {
@@ -290,66 +292,6 @@ dialog::backdrop {
 
 .form-row input[type="checkbox"] {
     width: auto;
-}
-
-/* --- RSS Feed Styles --- */
-#rss-feeds {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 1rem;
-    padding: 1rem;
-}
-
-.rss-feed {
-    background-color: var(--surface-color);
-    border-radius: 8px;
-    padding: 1rem;
-    border: 1px solid var(--border-color);
-}
-
-.rss-feed h2 {
-    margin-top: 0;
-}
-
-.rss-content {
-    max-height: 400px;
-    overflow-y: auto;
-}
-
-.rss-item {
-    margin-bottom: 1rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border-color);
-}
-
-.rss-item:last-child {
-    border-bottom: none;
-    margin-bottom: 0;
-}
-
-.rss-item h3 a {
-    color: var(--primary-color);
-    text-decoration: none;
-}
-
-.rss-item p {
-    font-size: 0.9rem;
-    color: #ccc;
-}
-
-.rss-date {
-    font-size: 0.8rem;
-    color: #aaa;
-}
-
-.rss-feed-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.rss-feed-header .item-actions {
-    position: static;
 }
 
 /* Styles for QR Code Subgroups */
@@ -646,25 +588,6 @@ dialog::backdrop {
         height: 100px !important;
     }
 
-    /* RSS */
-    #rss-feeds {
-        grid-template-columns: 1fr;
-        gap: 0.6rem;
-        padding: 0.5rem;
-    }
-
-    .rss-feed {
-        padding: 0.8rem;
-    }
-
-    .rss-feed h2 {
-        font-size: 1.1rem;
-    }
-
-    .rss-item h3 {
-        font-size: 0.95rem;
-    }
-
     /* Note modal */
     #note-modal {
         min-width: unset;
@@ -767,10 +690,6 @@ dialog::backdrop {
     .qr-code-item {
         width: 140px;
         height: 180px;
-    }
-
-    #rss-feeds {
-        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     }
 
     .calendar-day .day-number {

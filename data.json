@@ -16,7 +16,6 @@
     "Social",
     "Tools",
     "Internal",
-    "RSS",
     "mini-program",
     "Cal"
   ],
@@ -70,12 +69,6 @@
       "group": "Internal",
       "type": "auth"
     },
-    {
-      "name": "GitHub Blog",
-      "url": "https://github.blog/feed/",
-      "icon": "",
-      "group": "RSS",
-      "type": "rss"
-    }
+
   ]
 }

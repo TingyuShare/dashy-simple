@@ -4,7 +4,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const gridDashboard = d3.select('#dashboard');
     const dockContainer = d3.select('#dock-container');
     const iframeContainer = d3.select('#iframe-container');
-    const rssFeeds = d3.select('#rss-feeds');
     const searchBox = d3.select('#search-box');
     const groupFiltersContainer = d3.select('#tag-filters-container');
     const modal = document.getElementById('edit-modal');
@@ -54,6 +53,44 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Favicon cache: memoize favicon URLs per origin
     const faviconCache = new Map();
+
+    // Favicon loading queue: limit concurrent requests to avoid browser connection throttling
+    const faviconQueue = [];
+    let activeFaviconLoads = 0;
+    const MAX_CONCURRENT_FAVICONS = 6;
+
+    function enqueueFaviconLoad(img, origin, defaultIcon) {
+        faviconQueue.push({ img, origin, defaultIcon });
+        processFaviconQueue();
+    }
+
+    function processFaviconQueue() {
+        while (activeFaviconLoads < MAX_CONCURRENT_FAVICONS && faviconQueue.length > 0) {
+            const { img, origin, defaultIcon } = faviconQueue.shift();
+            activeFaviconLoads++;
+            
+            // Try favicon.ico first, fallback to favicon.png, then defaultIcon
+            img.src = `${origin}/favicon.ico`;
+            let triedPng = false;
+            const ondone = () => {
+                activeFaviconLoads--;
+                processFaviconQueue();
+            };
+            img.onload = () => {
+                faviconCache.set(origin, img.src);
+                ondone();
+            };
+            img.onerror = () => {
+                if (!triedPng) {
+                    triedPng = true;
+                    img.src = `${origin}/favicon.png`;
+                } else {
+                    img.src = defaultIcon;
+                    ondone();
+                }
+            };
+        }
+    }
 
     // Render queue: batch re-renders via requestAnimationFrame
     let renderQueued = false;
@@ -113,47 +150,49 @@ document.addEventListener('DOMContentLoaded', () => {
     // --- Core Rendering ---
     // Full render: re-renders everything including group filters and select options
     function render() {
-        renderItems();
+        renderItems(true);
         renderGroupFilters();
         populateGroupSelect();
     }
 
     // Light render: only re-renders items (for search/filter/drag), skips filters & selects
     function renderItemsOnly() {
-        renderItems();
+        renderItems(false);
         // No need to update groupFilters or groupSelect — they haven't changed
     }
 
-    function renderItems() {
+    function renderItems(rebuild = false) {
         const searchTerm = searchBox.node().value.toLowerCase();
 
         // Handle Calendar View
         if (activeGroupFilter === 'Cal') {
             gridDashboard.style('display', 'none');
-            rssFeeds.style('display', 'none');
             dockContainer.style('display', 'none');
             calendarContainer.style('display', 'block');
             renderCalendar();
             return;
         } else {
             gridDashboard.style('display', 'grid');
-            rssFeeds.style('display', 'grid');
             dockContainer.style('display', 'flex');
             calendarContainer.style('display', 'none');
         }
 
-        const filteredItems = appData.items.filter(item => 
-            ((!activeGroupFilter && item.group !== 'mini-program' && item.group !== 'RSS' && item.group !== 'Cal') || item.group === activeGroupFilter) &&
-            (item.name.toLowerCase().includes(searchTerm) || (item.group && item.group.toLowerCase().includes(searchTerm)))
+        const dockItems = appData.items.filter(d => d.type === 'auth' &&
+            ((!activeGroupFilter) || d.group === activeGroupFilter) &&
+            (d.name.toLowerCase().includes(searchTerm) || (d.group && d.group.toLowerCase().includes(searchTerm)))
         );
-
-        const gridItems = filteredItems.filter(d => (d.type || 'link') === 'link' || d.type === 'qrcode');
-        const dockItems = filteredItems.filter(d => d.type === 'auth');
-        const rssItems = filteredItems.filter(d => d.type === 'rss');
-
-        renderGrid(gridItems);
         renderDock(dockItems);
-        renderRssFeeds(rssItems);
+
+        if (rebuild) {
+            // Full rebuild: render all grid items into DOM
+            const allGridItems = appData.items.filter(d =>
+                d.group !== 'Cal' && ((d.type || 'link') === 'link' || d.type === 'qrcode')
+            );
+            renderGrid(allGridItems);
+        }
+        
+        // Apply search + group filter (show/hide existing items)
+        applyItemFilter(searchTerm);
     }
 
     function renderGrid(data) {
@@ -183,43 +222,32 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!isDragging) itemEl.href = d.url;
             itemEl.target = '_blank';
 
-            // Icon / favicon (with caching)
+            // Icon / favicon (with lazy loading, caching, and concurrent request limiting)
             const img = document.createElement('img');
-            const cachedUrl = faviconCache.get(d.url);
-            if (cachedUrl) {
-                img.src = cachedUrl;
+            img.loading = 'lazy';
+            const defaultIcon = 'icon.png';
+            if (d.icon) {
+                img.src = d.icon;
+                img.onerror = () => { if (img.src !== defaultIcon) img.src = defaultIcon; };
             } else {
-                const defaultIcon = 'icon.png';
-                if (d.icon) {
-                    img.src = d.icon;
-                    img.onerror = () => {
-                        if (img.src !== defaultIcon) img.src = defaultIcon;
-                    };
-                } else {
-                    try {
-                        const origin = new URL(d.url).origin;
-                        const cachedOrigin = faviconCache.get(origin);
-                        if (cachedOrigin) {
-                            img.src = cachedOrigin;
-                        } else {
-                            img.src = `${origin}/favicon.ico`;
-                            let fallbackTried = false;
-                            img.onerror = () => {
-                                if (!fallbackTried) {
-                                    fallbackTried = true;
-                                    img.src = `${origin}/favicon.png`;
-                                } else {
-                                    img.src = defaultIcon;
-                                }
-                            };
-                            faviconCache.set(origin, img.src);
-                        }
-                    } catch (e) {
-                        img.src = defaultIcon;
+                try {
+                    const origin = new URL(d.url).origin;
+                    const cachedUrl = faviconCache.get(origin);
+                    if (cachedUrl) {
+                        img.src = cachedUrl;
+                        img.onerror = () => { if (img.src !== defaultIcon) img.src = defaultIcon; };
+                    } else {
+                        enqueueFaviconLoad(img, origin, defaultIcon);
                     }
+                } catch (e) {
+                    img.src = defaultIcon;
                 }
             }
             itemEl.appendChild(img);
+
+            // Data attributes for show/hide filtering
+            itemEl.dataset.name = d.name;
+            itemEl.dataset.group = d.group;
 
             const nameSpan = document.createElement('span');
             nameSpan.className = 'item-name';
@@ -293,6 +321,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 
                 qrItem.appendChild(canvas);
 
+                // Data attributes for show/hide filtering
+                qrItem.dataset.name = d.name;
+                qrItem.dataset.group = d.group;
+
                 const nameSpan = document.createElement('span');
                 nameSpan.className = 'item-name';
                 nameSpan.textContent = d.name;
@@ -343,103 +375,40 @@ document.addEventListener('DOMContentLoaded', () => {
         // Append fragment to dashboard in one batch operation
         gridDashboard.node().appendChild(fragment);
 
-        // Add the '+' button at the end
-        if (activeGroupFilter !== 'RSS' && activeGroupFilter !== 'mini-program') {
-            gridDashboard.append('div')
-                .attr('class', 'add-item-card')
-                .on('click', () => openModal(null, 'grid'))
-                .append('span').text('+');
+        // Add the '+' button at the end (always visible when not showing Cal)
+        gridDashboard.append('div')
+            .attr('class', 'add-item-card')
+            .on('click', () => openModal(null, 'grid'))
+            .append('span').text('+');
+    }
+    
+    // Apply search + group filter by showing/hiding existing DOM elements (avoids full rebuild)
+    function applyItemFilter(searchTerm) {
+        const filter = activeGroupFilter;
+        
+        // Show/hide dashboard items and QR code items
+        document.querySelectorAll('.dashboard-item, .qr-code-item').forEach(el => {
+            const name = (el.dataset.name || '').toLowerCase();
+            const group = el.dataset.group || '';
+            const matchesSearch = !searchTerm || name.includes(searchTerm) || group.includes(searchTerm);
+            const matchesGroup = !filter || group === filter;
+            const showDefault = !filter && group !== 'mini-program';
+            el.style.display = (matchesSearch && (matchesGroup || showDefault)) ? '' : 'none';
+        });
+        
+        // Show/hide subgroup containers (only if they have visible children)
+        document.querySelectorAll('.subgroup-container').forEach(el => {
+            const visibleItems = [...el.querySelectorAll('.qr-code-item')].some(item => item.style.display !== 'none');
+            el.style.display = visibleItems ? '' : 'none';
+        });
+        
+        // Show/hide add button (hide when filtering mini-program)
+        const addBtn = document.querySelector('.add-item-card');
+        if (addBtn) {
+            addBtn.style.display = filter === 'mini-program' ? 'none' : '';
         }
     }
     
-    function renderRssFeeds(data) {
-        rssFeeds.html('');
-        
-        const drag = d3.drag()
-            .on('start', dragstarted)
-            .on('drag', dragged)
-            .on('end', dragended);
-
-        data.forEach(feed => {
-            const feedContainer = rssFeeds.append('div')
-                .attr('class', 'rss-feed draggable-item')
-                .datum(feed)
-                .call(drag);
-
-            const feedHeader = feedContainer.append('div').attr('class', 'rss-feed-header');
-            feedHeader.append('h2').text(feed.name);
-            const actions = feedHeader.append('div').attr('class', 'item-actions');
-            actions.append('button').text('✏️').on('click', (e) => { e.stopPropagation(); openModal(feed); });
-            actions.append('button').text('🗑️').on('click', (e) => { e.stopPropagation(); deleteItem(feed); });
-
-            const feedContent = feedContainer.append('div').attr('class', 'rss-content');
-            feedContent.text('Loading...');
-
-            const corsProxies = [
-                `https://proxy.4040940.xyz/proxy?modify&proxyUrl=${encodeURIComponent(feed.url)}`,
-                feed.url
-            ];
-            
-            const tryFetch = (proxyIndex = 0) => {
-                if (proxyIndex >= corsProxies.length) {
-                    feedContent.text('Unable to load RSS feed. Check your internet connection or try again later.');
-                    return;
-                }
-                
-                fetch(corsProxies[proxyIndex])
-                    .then(response => {
-                        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                        return response.text();
-                    })
-                    .then(str => new window.DOMParser().parseFromString(str, "text/xml"))
-                    .then(data => {
-                        if (data.getElementsByTagName('parsererror').length > 0) {
-                            throw new Error('Invalid RSS/XML format');
-                        }
-                        feedContent.html('');
-                        const items = data.querySelectorAll("item, entry");
-                        if (items.length === 0) {
-                            feedContent.text('No items found in this feed.');
-                            return;
-                        }
-                        items.forEach(el => {
-                            const isAtom = el.tagName === 'entry';
-                            const titleEl = el.querySelector("title");
-                            const title = titleEl ? titleEl.textContent : 'Untitled';
-                            
-                            let link = '';
-                            if (isAtom) {
-                                const linkEl = el.querySelector("link[href]");
-                                link = linkEl ? linkEl.getAttribute('href') : '';
-                            } else {
-                                const linkEl = el.querySelector("link");
-                                link = linkEl ? linkEl.textContent : '';
-                            }
-                            
-                            const pubDateEl = el.querySelector(isAtom ? "updated" : "pubDate");
-                            const pubDate = pubDateEl ? new Date(pubDateEl.textContent).toLocaleDateString() : '';
-
-                            const item = feedContent.append('div').attr('class', 'rss-item');
-                            if (link) {
-                                item.append('h3').append('a').attr('href', link).attr('target', '_blank').text(title);
-                            } else {
-                                item.append('h3').text(title);
-                            }
-                            if (pubDate) {
-                                item.append('span').attr('class', 'rss-date').text(pubDate);
-                            }
-                        });
-                    })
-                    .catch(err => {
-                        console.warn(`Proxy ${proxyIndex} failed:`, err);
-                        tryFetch(proxyIndex + 1);
-                    });
-            };
-            
-            tryFetch();
-        });
-    }
-
     // --- Drag and Drop Functions ---
     function dragstarted(event, d) {
         longPressTimeout = setTimeout(() => {
@@ -518,7 +487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         isDragging = false;
         draggedItemData = null;
         draggedItemNode = null;
-        requestRender(true); // Light re-render (items only)
+        requestRender(false); // Full re-render since item order changed
     }
 
 
@@ -599,7 +568,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const updateModalOptions = () => {
             const selectedType = typeSelect.value;
             const isQrCode = selectedType === 'qrcode';
-            const isRss = selectedType === 'rss';
             const isAuth = selectedType === 'auth';
 
             iconRow.style.display = isAuth ? 'block' : 'none';
@@ -608,9 +576,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isQrCode) {
                 groupSelectEl.disabled = true;
                 groupSelectEl.value = 'mini-program';
-            } else if (isRss) {
-                groupSelectEl.disabled = true;
-                groupSelectEl.value = 'RSS';
             } else {
                 groupSelectEl.disabled = false;
             }
@@ -622,7 +587,6 @@ document.addEventListener('DOMContentLoaded', () => {
             typeSelect.add(new Option('Link (New Tab)', 'link'));
             typeSelect.add(new Option('QR Code', 'qrcode'));
             typeSelect.add(new Option('Auth Popup', 'auth'));
-            typeSelect.add(new Option('RSS Feed', 'rss'));
             document.getElementById('edit-index').value = appData.items.indexOf(item);
             document.getElementById('edit-name').value = item.name;
             document.getElementById('edit-url').value = item.url;
@@ -637,7 +601,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (context === 'grid') {
                 typeSelect.add(new Option('Link (New Tab)', 'link'));
                 typeSelect.add(new Option('QR Code', 'qrcode'));
-                typeSelect.add(new Option('RSS Feed', 'rss'));
                 typeSelect.value = 'link';
             } else if (context === 'dock') {
                 typeSelect.add(new Option('Auth Popup', 'auth'));
