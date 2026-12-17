@@ -169,7 +169,6 @@ document.addEventListener('DOMContentLoaded', () => {
             gridDashboard.style('display', 'none');
             dockContainer.style('display', 'none');
             calendarContainer.style('display', 'block');
-            renderCalendar();
             return;
         } else {
             gridDashboard.style('display', 'grid');
@@ -939,6 +938,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const newSrc = `https://widget.tianqiapi.com/?style=tm&skin=pitaya&color=${currentColor}`;
             if (weatherWidget.src !== newSrc) {
                 weatherWidget.src = newSrc;
+            }
+        }
+
+        const calendarWidget = document.getElementById('api_iframe_bmcx');
+        if (calendarWidget) {
+            const isLight = document.body.classList.contains('light-mode');
+            const backgroundColor = isLight ? 'F0F0F0' : '1A1A1A';
+            const newSrc = `https://www.bmcx.com/apiiframe/?api_from=bmcx&api_url=https://wannianrili.bmcx.com/&api_width=100%&api_backgroundcolor=${backgroundColor}`;
+            if (calendarWidget.src !== newSrc) {
+                calendarWidget.src = newSrc;
             }
         }
         

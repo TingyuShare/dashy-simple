@@ -514,7 +514,10 @@ dialog::backdrop {
 
     /* Calendar - smaller cells */
     #calendar-container {
-        padding: 1rem;
+        width: calc(100% - 1rem);
+        height: calc(100vh - 150px);
+        min-height: 480px;
+        padding: 0;
         margin: 1rem auto;
     }
 
@@ -679,8 +682,8 @@ dialog::backdrop {
     }
 
     #calendar-container {
-        padding: 1.2rem;
-        max-width: 100%;
+        width: calc(100% - 1.5rem);
+        max-width: none;
     }
 
     .calendar-grid {
@@ -724,12 +727,55 @@ dialog::backdrop {
 
 /* --- Calendar Styles --- */
 #calendar-container {
-    padding: 1.5rem;
-    background-color: var(--surface-color);
+    position: relative;
+    box-sizing: border-box;
+    width: calc(100% - 2rem);
+    height: calc(100vh - 170px);
+    min-height: 520px;
+    padding: 4px;
+    border: 4px solid var(--bg-color);
+    background-color: var(--bg-color);
     border-radius: 12px;
-    margin: 2rem auto; /* Centered with more vertical margin */
-    max-width: 900px; /* Constrain the width */
+    margin: 1rem auto;
+    overflow: hidden;
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.2);
+}
+
+#calendar-container::before,
+#calendar-container::after {
+    content: '';
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 8px;
+    z-index: 2;
+    background: var(--bg-color);
+    pointer-events: none;
+}
+
+#calendar-container::before {
+    top: 4px;
+}
+
+#calendar-container::after {
+    bottom: 4px;
+}
+
+#api_iframe_bmcx {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    outline: 0;
+    border-radius: 12px;
+    background: var(--bg-color);
+    box-shadow: inset 0 0 0 1px var(--bg-color);
+    clip-path: inset(1px round 11px);
+    transition: filter 0.2s ease;
+}
+
+body:not(.light-mode) #api_iframe_bmcx {
+    filter: invert(0.88) hue-rotate(180deg);
 }
 
 .calendar-header {
